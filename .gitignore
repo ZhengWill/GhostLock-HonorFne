@@ -17,3 +17,8 @@ root/host-scripts/*.log
 root/host-scripts/w1_try*.log
 grind_*.log
 
+# 第三方模块包：各自授权禁止再分发（ZygiskNext 1.5.3 / LSPosed v2.x 私有预编译），
+# 仓库不附带，运行时由 install_managers.sh 从官方 Release 下载到本地
+deploy/ZygiskNext.zip
+deploy/LSPosed-zygisk.zip
+

@@ -71,13 +71,19 @@ post-fs-data.sh + service.sh 补丁 daemon 的 mount 行 + 清理已叠层 + 保
 
 ## 致谢
 
-- [GhostLock-H80GT](https://github.com/yakidango-official/GhostLock-H80GT)
-- [KernelSU](https://github.com/tiann/KernelSU) 
+- [GhostLock-H80GT](https://github.com/yakidango-official/GhostLock-H80GT) — GhostLock 漏洞利用原始项目（Apache-2.0）
+- [MSEDGE-CORE/GhostLock-HonorFne](https://github.com/MSEDGE-CORE/GhostLock-HonorFne) — 本仓库上游（Apache-2.0）
+- [KernelSU](https://github.com/tiann/KernelSU) — 内核模块与管理器（GPL-3.0）
+- [LSPosed](https://github.com/LSPosed/LSPosed) — 模块框架（v2.x 为官方签名预编译分发；GPL-3.0 仅适用于归档的 v1.9.2 及更早源码）
+- [ZygiskNext](https://github.com/Dr-TSNG/ZygiskNext) — Zygisk 实现（自 v4-0.9.2 起保留全部权利，禁止修改 / 再分发 / 提取）
+- [HnLauncherPort](https://github.com/) — 桌面 / SystemUI LSPosed 模块（本仓库配套组件）
 
 ## 许可证
 
-- `exploit/`：**Apache License 2.0**（见[LICENSE](LICENSE)）
-- `ksu/`：**GPL-2.0**（见[KernelSU/LICENSE](https://github.com/tiann/KernelSU/LICENSE)）
+- 本仓库原创部分：**Apache License 2.0**（见[LICENSE](LICENSE)）
+- `root/ksu-late-load/kernelsu.ko`：基于 KernelSU v3.3.0（**GPL-3.0**）源码 + 本仓库 `*.patch` 编译；对应源码见 <https://github.com/tiann/KernelSU/tree/v3.3.0>
+- 第三方组件版权归各自作者所有，**不适用**本仓库的 Apache-2.0 许可；其中 LSPosed v2.x 与 ZygiskNext 1.5.3 并非开源授权，本仓库不再附带其二进制，请从各自官方 Release 页获取
+- KernelSU 管理器 APK、ksud 等二进制版权归 KernelSU 项目，按 GPL-3.0 分发
 
 ## 使用边界
 

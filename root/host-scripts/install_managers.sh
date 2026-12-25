@@ -126,6 +126,25 @@ install_mod() { # $1=zip
 }
 
 echo "      安装 KSU 模块（ZygiskNext / LSPosed，官方安装流程）..."
+# LSPosed v2.x 与 ZygiskNext 1.5.3 均为各自作者的授权分发(禁止再分发),
+# 仓库不再附带它们的二进制。deploy/ 下缺包时从官方 Release 下载到本地。
+fetch_deploy_zip() { # $1=zip path $2=url $3=name
+    local z=$1 url=$2 name=$3
+    [ -f "$z" ] && return 0
+    echo "      本地缺 $name，从官方 Release 下载: $url"
+    mkdir -p "$(dirname "$z")"
+    if command -v curl >/dev/null 2>&1; then
+        curl -fL --retry 3 -o "$z" "$url" >/dev/null 2>&1 || { rm -f "$z"; return 1; }
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q -O "$z" "$url" >/dev/null 2>&1 || { rm -f "$z"; return 1; }
+    else
+        echo "      [警告] 无 curl/wget，请手动从官方下载 $name 放到 $z"
+        return 1
+    fi
+    [ -s "$z" ]
+}
+fetch_deploy_zip "$DEPLOY/ZygiskNext.zip" "https://github.com/Dr-TSNG/ZygiskNext/releases/download/v1.5.3/Zygisk-Next-1.5.3-880-22a1bf5-release.zip" "ZygiskNext v1.5.3"
+fetch_deploy_zip "$DEPLOY/LSPosed-zygisk.zip" "https://github.com/LSPosed/LSPosed/releases/download/v2.2.3/LSPosed-v2.2.3-7982-release.zip" "LSPosed v2.2.3"
 install_mod "$DEPLOY/ZygiskNext.zip"
 install_mod "$DEPLOY/LSPosed-zygisk.zip"
 
