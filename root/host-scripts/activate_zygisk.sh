@@ -81,21 +81,57 @@ injected() {
     $T15 adb shell "su 0 sh -c 'for Z in \$(pidof zygote64); do grep -qE \"zygisk\" /proc/\$Z/maps 2>/dev/null && exit 0; done; exit 1'" 2>/dev/null
 }
 lspd_alive() { $T15 adb shell "su 0 sh -c 'pgrep -f \"^lspd\$\" >/dev/null'" 2>/dev/null; }
-# LSPosed 管理器能否拿到框架: lspd 存活 + zygote 已注入 两者都成立才算"可用"。
-# 管理器界面显示"未安装"= 框架未注入该进程; 常见两种失效:
+# lspd 的 cwd 是模块目录。模块树被重建(rm -rf + cp -a)后旧 lspd 的 cwd
+# 变成 "(deleted)", startBridge 时报 "exec bridge: No such file or directory",
+# system_server 初始化失败 → 管理器显示"未安装"。cwd 仍有效的 lspd 才算健康。
+# 注意: lspd 的 comm 是 main(--nice-name 只改 argv0/cmdline), pkill -9 lspd
+# 匹配的是 comm 会打空, 必须用 pgrep -f "^lspd$" 取 PID 再 kill。
+lspd_cwd_ok() {
+    $T15 adb shell "su 0 sh -c 'for P in \$(pgrep -f \"^lspd\$\"); do C=\$(readlink /proc/\$P/cwd 2>/dev/null); case \"\$C\" in *deleted*) ;; *) exit 0;; esac; done; exit 1'" 2>/dev/null
+}
+kill_lspd() {
+    $T30 adb shell "su 0 sh -c 'for P in \$(pgrep -f \"^lspd\$\"); do kill -9 \$P 2>/dev/null; done'" >/dev/null 2>&1
+    sleep 1
+}
+start_lspd() {
+    $T30 adb shell "su 0 sh -c 'setsid sh -c \"cd /data/adb/modules/zygisk_lsposed && exec ./daemon --force\" </dev/null >/dev/null 2>&1 &'" >/dev/null 2>&1
+    local n=0
+    while [ $n -lt 12 ] && ! { lspd_alive && lspd_cwd_ok; }; do sleep 5; n=$((n + 1)); done
+    lspd_alive && lspd_cwd_ok
+}
+# LSPosed 管理器能否拿到框架: lspd 存活 + cwd 有效 + zygote 已注入 三者成立才算"可用"。
+# 管理器界面显示"未安装"= 框架未注入该进程; 常见三种失效:
 #   a) lspd 比 zygote 后启动(恢复/Restart 后) → 老 zygote 未被 hook;
 #   b) LSPosed 模块被换版(sepolicy.rule 更新)而规则未重新注入 → dex2oat AVC deny
-#      → system_server 死 → lspd 报 DeadSystemException 崩溃。
-lsp_enabled() { injected && lspd_alive; }
+#      → system_server 死 → lspd 报 DeadSystemException 崩溃;
+#   c) 模块树重建后旧 lspd 的 cwd 已 "(deleted)" → startBridge exec ENOENT
+#      → system_server 初始化失败 (2026-12-25 22:54 实测)。
+lsp_enabled() { injected && lspd_alive && lspd_cwd_ok; }
 # 自动修复: 重注入全部模块 sepolicy 规则 → 拉活 lspd → 必要时重启 zygote64
 # 让它带 hook 重生(只一次, 仅在 daemon 存活时执行, 无 hook 的 kill 是纯框架重启)。
 lsp_autofix() { # $1=1 允许重启 zygote
-    local allow_zygote_kill=${1:-0} n
+    local allow_zygote_kill=${1:-0} n need_zygote=0 oldz newz
     [ -n "$MP" ] && $T30 adb shell "su 0 sh -c 'for r in /data/adb/modules/*/sepolicy.rule; do [ -f \"\$r\" ] && $MP --apply \"\$r\" 2>/dev/null; done'" >/dev/null 2>&1
+    # 旧 lspd 的 cwd 已被删除 → 杀掉, 并标记需要重开 zygote/system_server
+    if lspd_alive && ! lspd_cwd_ok; then
+        echo "      [自检] lspd 工作目录已失效(模块树被重建过), 重启 lspd 并重开 zygote..."
+        kill_lspd
+        need_zygote=1
+    fi
     if ! lspd_alive; then
-        $T30 adb shell "su 0 sh -c 'sh /data/adb/modules/zygisk_lsposed/service.sh'" >/dev/null 2>&1
+        start_lspd
+    fi
+    # system_server 侧 framework 可能已初始化失败, 或 lspd 换了新实例: 必须重开
+    # zygote64 让 system_server 重新 startBridge; 仅在 daemon 存活(init hook 在)时做。
+    if [ "$allow_zygote_kill" = "1" ] && [ "$need_zygote" = "1" ] && lspd_alive && lspd_cwd_ok && daemon_alive; then
+        oldz=$($T15 adb shell pidof zygote64 2>/dev/null | tr -d '\r')
+        $T15 adb shell "su 0 sh -c 'kill -9 \$(pidof zygote64) 2>/dev/null'" >/dev/null 2>&1
         n=0
-        while [ $n -lt 12 ] && ! lspd_alive; do sleep 5; n=$((n + 1)); done
+        while [ $n -lt 36 ]; do
+            sleep 5; n=$((n + 1))
+            newz=$($T15 adb shell pidof zygote64 2>/dev/null | tr -d '\r')
+            [ -n "$newz" ] && [ "$newz" != "$oldz" ] && break
+        done
     fi
     if [ "$allow_zygote_kill" = "1" ] && lspd_alive && daemon_alive && ! injected; then
         echo "      [自检] LSPosed 未注入当前 zygote, 重启 zygote64 触发重生接管..."
@@ -138,7 +174,7 @@ relaunch_daemon() {
     # 已注入且 daemon 存活 = 系统健康, 不重启 daemon(重启会在 init 的
     # execve/wait4 上叠加第二层 inline hook, 双重 patch 未验证过安全性)
     if injected && daemon_alive; then return 0; fi
-    $T30 adb shell "su 0 sh -c 'pkill -9 zn-daemon 2>/dev/null; pkill -9 zygiskd64 2>/dev/null; pkill -9 lspd 2>/dev/null; sleep 1; echo $PRISTINE_B64 | base64 -d > $MOD/module.prop.orig; cp $MOD/module.prop.orig $MOD/module.prop; rm -f /data/adb/zygisksu/.abort_msg /data/adb/zygisksu/.injecting $MOD/disable $MOD/update; if [ -f /data/adb/zygisksu.bak/.magic ]; then cp /data/adb/zygisksu.bak/.magic /data/adb/zygisksu/.magic; chmod 666 /data/adb/zygisksu/.magic; fi'" >/dev/null 2>&1
+    $T30 adb shell "su 0 sh -c 'pkill -9 zn-daemon 2>/dev/null; pkill -9 zygiskd64 2>/dev/null; for P in \$(pgrep -f \"^lspd\$\"); do kill -9 \$P 2>/dev/null; done; sleep 1; echo $PRISTINE_B64 | base64 -d > $MOD/module.prop.orig; cp $MOD/module.prop.orig $MOD/module.prop; rm -f /data/adb/zygisksu/.abort_msg /data/adb/zygisksu/.injecting $MOD/disable $MOD/update; if [ -f /data/adb/zygisksu.bak/.magic ]; then cp /data/adb/zygisksu.bak/.magic /data/adb/zygisksu/.magic; chmod 666 /data/adb/zygisksu/.magic; fi'" >/dev/null 2>&1
     start_daemon || echo "      [警告] ZN daemon 启动失败(模块树可能损坏), verify/注入将无法进行"
     $T30 adb shell "su 0 sh -c 'sh $MOD/service.sh'" >/dev/null 2>&1
 }
@@ -188,8 +224,16 @@ echo "      [1/4] 重建 modules 树为 modules_update 精确副本(清除 zip �
 # modules 原好树, 绝不拿无效 MU 覆盖。有效性判定:
 #   zygisksu: module.prop + bin/zygiskd(customize 产物, 裸 zip 树无此链接)
 #   zygisk_lsposed: module.prop + daemon.apk 且无 META-INF(裸 zip 有)
-r=$($T30 adb shell "su 0 sh -c 'for m in zygisksu zygisk_lsposed; do mu=/data/adb/modules_update/\$m; ok=0; if [ -f \$mu/module.prop ]; then case \$m in zygisksu) [ -e \$mu/bin/zygiskd ] && ok=1 ;; zygisk_lsposed) [ -f \$mu/daemon.apk ] && [ ! -d \$mu/META-INF ] && ok=1 ;; esac; fi; if [ \$ok = 1 ]; then rm -rf /data/adb/modules/\$m; mkdir -p /data/adb/modules/\$m; cp -a \$mu/. /data/adb/modules/\$m/; else echo \"        [提示] modules_update/\$m 无效(安装失败或未装), 保留 modules 原树\"; fi; done'" 2>/dev/null | tr -d '\r')
-[ -n "$r" ] && echo "$r"
+# 重建前若 lspd 已在运行(zygote companion 会自动拉起), rm -rf 会让旧 lspd 的
+# cwd 变 "(deleted)" → system_server 后续 startBridge exec ENOENT → "未安装"。
+# 故重建成功后立即 kill 旧 lspd(按 cmdline 取 PID, comm=main 不能用 pkill -9 lspd),
+# 由后续 [4/4] zygote 重生/自检重新拉起。
+r=$($T30 adb shell "su 0 sh -c 'for m in zygisksu zygisk_lsposed; do mu=/data/adb/modules_update/\$m; ok=0; if [ -f \$mu/module.prop ]; then case \$m in zygisksu) [ -e \$mu/bin/zygiskd ] && ok=1 ;; zygisk_lsposed) [ -f \$mu/daemon.apk ] && [ ! -d \$mu/META-INF ] && ok=1 ;; esac; fi; if [ \$ok = 1 ]; then rm -rf /data/adb/modules/\$m; mkdir -p /data/adb/modules/\$m; cp -a \$mu/. /data/adb/modules/\$m/; echo \"REBUILT-\$m\"; else echo \"        [提示] modules_update/\$m 无效(安装失败或未装), 保留 modules 原树\"; fi; done'" 2>/dev/null | tr -d '\r')
+[ -n "$r" ] && printf '%s\n' "$r" | grep -v '^REBUILT-' || true
+if printf '%s\n' "$r" | grep -q '^REBUILT-'; then
+    echo "      [修复] 模块树已重建, 清理仍持旧目录的 lspd..."
+    kill_lspd
+fi
 if ! $T15 adb shell "su 0 test -e $MOD/bin/zygiskd" 2>/dev/null; then
     echo "      [警告] $MOD/bin/zygiskd 仍缺失(模块包不完整), 激活中止"
     exit 1
