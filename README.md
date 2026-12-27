@@ -91,4 +91,4 @@ post-fs-data.sh + service.sh 补丁 daemon 的 mount 行 + 清理已叠层 + 保
 
 ## License
 
-本仓库原创内容采用 **MIT + NO CLAUDE + NO-CHARGE License (MITNC-NC-1.0)**：禁止 Anthropic 及其关联方、人员和 Claude 系统使用，禁止向任何人收费。第三方组件仍按各自原协议，Apache-2.0 文本保留在 `LICENSE-APACHE-2.0`。
+本仓库原创内容采用 **MIT + NO CLAUDE + NO FEE License (MITNC-NF-1.0)**：禁止 Anthropic 及其关联方、人员和 Claude 系统使用，禁止向任何人收费。第三方组件仍按各自原协议，Apache-2.0 文本保留在 `LICENSE-APACHE-2.0`。
